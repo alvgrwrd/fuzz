@@ -116,10 +116,8 @@ def fuzzifikasi(
 BOBOT_KRITERIA = {"Harga": 0.30, "Jarak": 0.30, "Fasilitas": 0.20, "Keamanan": 0.20}
 HIMPUNAN_POSITIF = {"Harga": "Murah", "Jarak": "Dekat", "Fasilitas": "Lengkap", "Keamanan": "Sangat Aman"}
 
-# Ambang bobot agar konsekuen = Layak.
-# 0,70 dipilih supaya kos yang fasilitas DAN keamanannya kurang tidak otomatis Layak
-# hanya karena murah & dekat (bobot 0,60).
-AMBANG_DEFAULT = 0.70
+# Ambang bobot agar konsekuen = Layak (sama dengan versi awal: skor kualitas >= 0,50).
+AMBANG_DEFAULT = 0.50
 
 
 def bobot_aturan(h: str, j: str, f: str, k: str) -> float:

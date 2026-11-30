@@ -595,12 +595,14 @@ def build_sidebar(valid_df: pd.DataFrame):
     st.sidebar.markdown('<div class="sb-k">Batas domain himpunan</div>', unsafe_allow_html=True)
     mode = st.sidebar.radio(
         "Sumber batas domain",
-        ["Otomatis dari data (min–max)", "Manual"],
+        ["Default (500 rb–2,5 jt, 0,5–4 km, 1–5)", "Otomatis dari data (min–max)", "Manual"],
         label_visibility="collapsed",
         help="Seperti contoh kasus di materi: batas himpunan = nilai terkecil & terbesar pada data.",
     )
 
-    if mode.startswith("Otomatis"):
+    if mode.startswith("Default"):
+        domains = {k: DEFAULT_DOMAINS[k] for k in ("harga", "jarak", "fasilitas", "keamanan")}
+    elif mode.startswith("Otomatis"):
         domains = {
             "harga": domain_dari_data(valid_df, "Harga (Rp)", DEFAULT_DOMAINS["harga"]),
             "jarak": domain_dari_data(valid_df, "Jarak (km)", DEFAULT_DOMAINS["jarak"]),
