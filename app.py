@@ -17,8 +17,10 @@ import streamlit as st
 from fuzzy_tsukamoto import (
     DEFAULT_DOMAINS,
     DEFAULT_KOS_DATA,
-    FUZZY_RULES,
+    AMBANG_DEFAULT,
     FuzzyDomain,
+    domain_dari_data,
+    generate_rules,
     inferensi_dan_defuzzifikasi,
     linear_naik,
     linear_turun,
@@ -224,6 +226,28 @@ CSS = """
 
 .colophon{ margin-top:3rem; border-top:6px double var(--ink); padding-top:.6rem; display:flex; justify-content:space-between;
   font-family:var(--mono); font-size:.68rem; text-transform:uppercase; letter-spacing:.1em; color:var(--ink2); flex-wrap:wrap; gap:.6rem; }
+
+/* ---------- SLIDE (format materi) ---------- */
+.sb-k{ font-family:var(--mono); font-size:.68rem; text-transform:uppercase; letter-spacing:.12em; color:var(--red); margin:1rem 0 .35rem; }
+.sb-dom{ width:100%; border-collapse:collapse; font-family:var(--mono); font-size:.7rem; margin:.3rem 0 .4rem; }
+.sb-dom td{ border-bottom:1px dotted rgba(27,26,23,.35); padding:.22rem 0; }
+.sb-dom td:nth-child(n+2){ text-align:right; }
+.slgrid{ display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:.8rem; margin:.4rem 0 1rem; }
+.slide{ background:#FBF8F1; border:1.5px solid var(--ink); padding:.8rem .95rem; font-family:var(--mono); font-size:.76rem;
+  line-height:1.75; overflow-wrap:anywhere; }
+.slide b{ font-weight:600; }
+.slide i{ color:var(--ink2); }
+.slide .sl-h{ font-family:var(--serif); font-weight:600; font-size:1.05rem; text-decoration:underline; text-underline-offset:3px; margin-bottom:.2rem; }
+.slide .sl-if{ background:var(--paper2); padding:.2rem .45rem; margin:.1rem 0 .35rem; font-size:.72rem; }
+.slide .in{ padding-left:1.4rem; }
+.slide .g{ color:var(--moss); font-weight:600; } .slide .r{ color:var(--red); font-weight:600; }
+.slide .zi{ background:var(--ink); color:var(--paper); padding:0 .35rem; }
+.slide.off{ opacity:.45; }
+.defz .frac{ display:flex; align-items:center; gap:.6rem; margin:.35rem 0; }
+.defz .frac > div{ text-align:center; }
+.defz .nu{ border-bottom:1.5px solid var(--ink); padding:0 .3rem .1rem; }
+.defz .sl-foot{ font-family:var(--serif); font-style:italic; font-size:.95rem; margin-top:.5rem; }
+@media (max-width:900px){ .slgrid{ grid-template-columns:1fr; } }
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -357,15 +381,6 @@ def score_ruler(skor: float, kategori: str):
     )
 
 
-def rule_weight(r: Dict[str, str]) -> float:
-    return (
-        (0.30 if r["Harga"] == "Murah" else 0.0)
-        + (0.30 if r["Jarak"] == "Dekat" else 0.0)
-        + (0.20 if r["Fasilitas"] == "Lengkap" else 0.0)
-        + (0.20 if r["Keamanan"] == "Sangat Aman" else 0.0)
-    )
-
-
 def rule_cards(rules: List[Dict[str, str]]):
     positif = {"Murah", "Dekat", "Lengkap", "Sangat Aman"}
     cards = []
@@ -378,12 +393,113 @@ def rule_cards(rules: List[Dict[str, str]]):
         cards.append(
             '<div class="rc">'
             f'<div class="rc-no">{esc(r["Rule"])}</div>'
-            f'<div class="rc-w">bobot {rule_weight(r):.2f}</div>'
+            f'<div class="rc-w">bobot {angka(r["Bobot"], 2)}</div>'
             f'<ul>{items}</ul>'
             f'<span class="rc-out {"good" if good else "bad"}">→ {esc(r["Output"])}</span>'
             '</div>'
         )
     html_block('<div class="rgrid">' + "".join(cards) + "</div>")
+
+
+def angka(x: float, d: int = 2) -> str:
+    """Format angka gaya Indonesia: titik ribuan, koma desimal."""
+    t = f"{x:,.{d}f}"
+    return t.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def nilai_var(var: str, x: float) -> str:
+    return angka(x, 0) if var == "harga" else angka(x, 1)
+
+
+VAR_INFO = [
+    # key, nama tampilan, (himpunan turun, himpunan naik)
+    ("harga", "Harga", ("Murah", "Mahal")),
+    ("jarak", "Jarak", ("Dekat", "Jauh")),
+    ("fasilitas", "Fasilitas", ("Kurang", "Lengkap")),
+    ("keamanan", "Keamanan", ("Kurang Aman", "Sangat Aman")),
+]
+
+
+def mu_label(nama: str, himp: str) -> str:
+    return f"μ{nama}<b>{esc(himp.upper())}</b>"
+
+
+def slide_fuzzifikasi(mu, nilai: Dict[str, float], domains: Dict[str, FuzzyDomain]):
+    """Rumus derajat keanggotaan per himpunan, format seperti slide materi."""
+    blocks = []
+    for key, nama, (h_turun, h_naik) in VAR_INFO:
+        x = nilai[key]
+        a, b = domains[key].min_val, domains[key].max_val
+        fx, fa, fb = nilai_var(key, x), nilai_var(key, a), nilai_var(key, b)
+        lines = [f'<div class="sl-h">{esc(nama)} = {fx}</div>']
+        for himp, naik in ((h_turun, False), (h_naik, True)):
+            m = mu[key][himp]
+            head = f"{mu_label(nama, himp)}[{fx}]"
+            if x <= a:
+                body = f"= {0 if naik else 1}  <i>(karena {fx} ≤ {fa})</i>"
+            elif x >= b:
+                body = f"= {1 if naik else 0}  <i>(karena {fx} ≥ {fb})</i>"
+            elif naik:
+                body = f"= ({fx} − {fa}) / ({fb} − {fa}) = <b>{angka(m, 4)}</b>"
+            else:
+                body = f"= ({fb} − {fx}) / ({fb} − {fa}) = <b>{angka(m, 4)}</b>"
+            lines.append(f"<div>{head} {body}</div>")
+        blocks.append('<div class="slide">' + "".join(lines) + "</div>")
+    html_block('<div class="slgrid">' + "".join(blocks) + "</div>")
+
+
+def slide_aturan(rule: Dict, mu, nilai: Dict[str, float], dz: FuzzyDomain, alpha: float, z_i: float):
+    """Satu aturan: α-predikat = min(...) lalu cari z_i, format seperti slide 262 materi."""
+    i = rule["Rule"][1:]
+    himp = {"harga": rule["Harga"], "jarak": rule["Jarak"], "fasilitas": rule["Fasilitas"], "keamanan": rule["Keamanan"]}
+    out = rule["Output"]
+    labels = [mu_label(nama, himp[key]) for key, nama, _ in VAR_INFO]
+    with_x = [f"{mu_label(nama, himp[key])}[{nilai_var(key, nilai[key])}]" for key, nama, _ in VAR_INFO]
+    vals = [angka(mu[key][himp[key]], 4) for key, _, _ in VAR_INFO]
+    zmin, zmax = angka(dz.min_val, 0), angka(dz.max_val, 0)
+    if out == "Layak":
+        persamaan = f"(z − {zmin}) / ({zmax} − {zmin}) = {angka(alpha, 4)}"
+    else:
+        persamaan = f"({zmax} − z) / ({zmax} − {zmin}) = {angka(alpha, 4)}"
+    mati = " off" if alpha <= 0 else ""
+    html = (
+        f'<div class="slide rule{mati}">'
+        f'<div class="sl-h">Aturan {i}</div>'
+        f'<div class="sl-if">R{i} : IF harga {esc(himp["harga"].lower())} AND jarak {esc(himp["jarak"].lower())} '
+        f'AND fasilitas {esc(himp["fasilitas"].lower())} AND keamanan {esc(himp["keamanan"].lower())} '
+        f'THEN kelayakan <span class="{"g" if out == "Layak" else "r"}">{esc(out.lower())}</span></div>'
+        f"<div>α-predikat{i} = " + " ∩ ".join(labels) + "</div>"
+        f"<div class='in'>= min(" + "; ".join(with_x) + ")</div>"
+        f"<div class='in'>= min(" + "; ".join(vals) + f") = <b>{angka(alpha, 4)}</b></div>"
+        f"<div>Untuk α-predikat{i} = {angka(alpha, 4)} pada himpunan kelayakan <b>{esc(out.upper())}</b></div>"
+        f"<div class='in'>⇒ {persamaan}</div>"
+        f"<div class='in'>⇒ <b class='zi'>z{i} = {angka(z_i, 2)}</b></div>"
+        "</div>"
+    )
+    return html
+
+
+def slide_defuzz(detail: List[Dict], skor: float):
+    aktif = [r for r in detail if r["Alpha-Predikat"] > 0]
+    if not aktif:
+        html_block('<div class="slide">Tidak ada aturan aktif (Σα = 0), skor = 0.</div>')
+        return
+    sym_num = " + ".join(f"α{r['Rule'][1:]}·z{r['Rule'][1:]}" for r in aktif)
+    sym_den = " + ".join(f"α{r['Rule'][1:]}" for r in aktif)
+    num = " + ".join(f"{angka(r['Alpha-Predikat'], 4)} × {angka(r['z_i'], 2)}" for r in aktif)
+    den = " + ".join(angka(r["Alpha-Predikat"], 4) for r in aktif)
+    s_az = sum(r["Alpha * z_i"] for r in aktif)
+    s_a = sum(r["Alpha-Predikat"] for r in aktif)
+    html_block(
+        '<div class="slide defz">'
+        '<div class="sl-h">Penegasan (Defuzzy)</div>'
+        f'<div class="frac"><span>z =</span><div><div class="nu">{sym_num}</div><div>{sym_den}</div></div></div>'
+        f'<div class="frac"><span>&nbsp;&nbsp;=</span><div><div class="nu">{num}</div><div>{den}</div></div></div>'
+        f'<div class="frac"><span>&nbsp;&nbsp;=</span><div><div class="nu">{angka(s_az, 4)}</div><div>{angka(s_a, 4)}</div></div>'
+        f'<span>= <b class="zi">{angka(skor, 2)}</b></span></div>'
+        f'<div class="sl-foot">Jadi skor kelayakan kos = {angka(skor, 2)} dari 100.</div>'
+        "</div>"
+    )
 
 
 # ----------------------------------------------------------------------
@@ -472,40 +588,73 @@ def show_fig(fig):
 # ----------------------------------------------------------------------
 # Sidebar
 # ----------------------------------------------------------------------
-def build_domains_from_sidebar() -> Dict[str, FuzzyDomain]:
-    """Mengambil konfigurasi domain batas fungsi keanggotaan dari sidebar."""
+def build_sidebar(valid_df: pd.DataFrame):
+    """Sidebar: sumber batas domain (otomatis dari data / manual) + ambang basis aturan."""
     st.sidebar.markdown("## Meja Redaksi")
-    st.sidebar.caption("Batas bawah & atas fungsi keanggotaan linear (monoton).")
 
-    with st.sidebar.expander("Ubah batas variabel input", expanded=False):
-        h_min = st.number_input("Harga Murah (Rp)", min_value=200_000, max_value=2_000_000, value=500_000, step=50_000)
-        h_max = st.number_input("Harga Mahal (Rp)", min_value=h_min + 100_000, max_value=5_000_000, value=2_500_000, step=100_000)
+    st.sidebar.markdown('<div class="sb-k">Batas domain himpunan</div>', unsafe_allow_html=True)
+    mode = st.sidebar.radio(
+        "Sumber batas domain",
+        ["Otomatis dari data (min–max)", "Manual"],
+        label_visibility="collapsed",
+        help="Seperti contoh kasus di materi: batas himpunan = nilai terkecil & terbesar pada data.",
+    )
 
-        j_min = st.number_input("Jarak Dekat (km)", min_value=0.1, max_value=3.0, value=0.5, step=0.1)
-        j_max = st.number_input("Jarak Jauh (km)", min_value=j_min + 0.5, max_value=15.0, value=4.0, step=0.5)
+    if mode.startswith("Otomatis"):
+        domains = {
+            "harga": domain_dari_data(valid_df, "Harga (Rp)", DEFAULT_DOMAINS["harga"]),
+            "jarak": domain_dari_data(valid_df, "Jarak (km)", DEFAULT_DOMAINS["jarak"]),
+            "fasilitas": domain_dari_data(valid_df, "Fasilitas (1-5)", DEFAULT_DOMAINS["fasilitas"]),
+            "keamanan": domain_dari_data(valid_df, "Keamanan (1-5)", DEFAULT_DOMAINS["keamanan"]),
+        }
+    else:
+        with st.sidebar.expander("Atur batas manual", expanded=True):
+            h_min = st.number_input("Harga Murah (Rp)", min_value=200_000, max_value=2_000_000, value=500_000, step=50_000)
+            h_max = st.number_input("Harga Mahal (Rp)", min_value=h_min + 100_000, max_value=5_000_000, value=2_500_000, step=100_000)
+            j_min = st.number_input("Jarak Dekat (km)", min_value=0.1, max_value=3.0, value=0.5, step=0.1)
+            j_max = st.number_input("Jarak Jauh (km)", min_value=j_min + 0.5, max_value=15.0, value=4.0, step=0.5)
+            f_min = st.number_input("Fasilitas Kurang (1–5)", min_value=1.0, max_value=4.0, value=1.0, step=0.5)
+            f_max = st.number_input("Fasilitas Lengkap (1–5)", min_value=f_min + 0.5, max_value=5.0, value=5.0, step=0.5)
+            k_min = st.number_input("Keamanan Kurang (1–5)", min_value=1.0, max_value=4.0, value=1.0, step=0.5)
+            k_max = st.number_input("Keamanan Sangat Aman (1–5)", min_value=k_min + 0.5, max_value=5.0, value=5.0, step=0.5)
+        domains = {
+            "harga": FuzzyDomain(float(h_min), float(h_max)),
+            "jarak": FuzzyDomain(float(j_min), float(j_max)),
+            "fasilitas": FuzzyDomain(float(f_min), float(f_max)),
+            "keamanan": FuzzyDomain(float(k_min), float(k_max)),
+        }
+    domains["kelayakan"] = DEFAULT_DOMAINS["kelayakan"]
 
-        f_min = st.number_input("Fasilitas Kurang (1–5)", min_value=1.0, max_value=4.0, value=1.0, step=0.5)
-        f_max = st.number_input("Fasilitas Lengkap (1–5)", min_value=f_min + 0.5, max_value=5.0, value=5.0, step=0.5)
+    st.sidebar.markdown(
+        '<table class="sb-dom">'
+        f'<tr><td>Harga</td><td>{rupiah(domains["harga"].min_val)}</td><td>{rupiah(domains["harga"].max_val)}</td></tr>'
+        f'<tr><td>Jarak</td><td>{angka(domains["jarak"].min_val, 1)} km</td><td>{angka(domains["jarak"].max_val, 1)} km</td></tr>'
+        f'<tr><td>Fasilitas</td><td>{angka(domains["fasilitas"].min_val, 1)}</td><td>{angka(domains["fasilitas"].max_val, 1)}</td></tr>'
+        f'<tr><td>Keamanan</td><td>{angka(domains["keamanan"].min_val, 1)}</td><td>{angka(domains["keamanan"].max_val, 1)}</td></tr>'
+        '<tr><td>Kelayakan</td><td>0</td><td>100</td></tr>'
+        "</table>",
+        unsafe_allow_html=True,
+    )
 
-        k_min = st.number_input("Keamanan Kurang (1–5)", min_value=1.0, max_value=4.0, value=1.0, step=0.5)
-        k_max = st.number_input("Keamanan Sangat Aman (1–5)", min_value=k_min + 0.5, max_value=5.0, value=5.0, step=0.5)
+    st.sidebar.markdown('<div class="sb-k">Basis aturan</div>', unsafe_allow_html=True)
+    ambang = st.sidebar.select_slider(
+        "Ambang bobot agar aturan = Layak",
+        options=[0.5, 0.6, 0.7, 0.8],
+        value=AMBANG_DEFAULT,
+        format_func=lambda v: angka(v, 2),
+        help="Bobot = jumlah bobot SAW dari kondisi positif (Murah 0,30 · Dekat 0,30 · Lengkap 0,20 · Sangat Aman 0,20).",
+    )
+    rules = generate_rules(ambang)
 
     st.sidebar.markdown(
         '<div class="sb-note"><div class="k">Cara kerja Tsukamoto</div><ol>'
         "<li><b>Fuzzifikasi</b>: nilai <i>crisp</i> diubah jadi derajat keanggotaan μ ∈ [0, 1].</li>"
-        "<li><b>Inferensi</b>: 16 aturan dievaluasi dengan operator <code>min</code> (α-predikat), lalu dicari z<sub>i</sub>.</li>"
+        "<li><b>Inferensi</b>: 16 aturan dievaluasi dengan operator Zadeh <code>min</code> (α-predikat), lalu dicari z<sub>i</sub>.</li>"
         "<li><b>Defuzzifikasi</b>: rata-rata terbobot Σ(α<sub>i</sub>·z<sub>i</sub>) / Σα<sub>i</sub>.</li>"
         "</ol></div>",
         unsafe_allow_html=True,
     )
-
-    return {
-        "harga": FuzzyDomain(float(h_min), float(h_max)),
-        "jarak": FuzzyDomain(float(j_min), float(j_max)),
-        "fasilitas": FuzzyDomain(float(f_min), float(f_max)),
-        "keamanan": FuzzyDomain(float(k_min), float(k_max)),
-        "kelayakan": DEFAULT_DOMAINS["kelayakan"],
-    }
+    return domains, ambang, rules
 
 
 RULE_FMT = {"Alpha-Predikat": "{:.4f}", "z_i": "{:.2f}", "Alpha * z_i": "{:.4f}"}
@@ -516,7 +665,6 @@ RULE_FMT = {"Alpha-Predikat": "{:.4f}", "z_i": "{:.2f}", "Alpha * z_i": "{:.4f}"
 # ----------------------------------------------------------------------
 def main():
     masthead()
-    domains = build_domains_from_sidebar()
 
     if "kos_df" not in st.session_state:
         st.session_state["kos_df"] = pd.DataFrame(DEFAULT_KOS_DATA)
@@ -558,6 +706,9 @@ def main():
         valid_df["Kode"] = valid_df["Kode"].fillna("-").astype(str)
         valid_df = valid_df.reset_index(drop=True)
 
+        # Sidebar dibangun SETELAH data dibaca, agar domain otomatis ikut data terbaru
+        domains, ambang, rules = build_sidebar(valid_df)
+
         if valid_df.empty:
             st.warning("Masukkan minimal 1 data kos yang lengkap untuk dihitung.")
             return
@@ -570,6 +721,7 @@ def main():
                 fasilitas=float(row["Fasilitas (1-5)"]),
                 keamanan=float(row["Keamanan (1-5)"]),
                 domains=domains,
+                rules=rules,
             )
             hasil_rows.append(
                 {
@@ -592,7 +744,7 @@ def main():
             runner = df_hasil.iloc[1]["Skor Kelayakan"] if len(df_hasil) > 1 else None
             winner_clip(df_hasil.iloc[0], runner)
 
-        section("03", "Papan Peringkat", f"{len(df_hasil)} kos dinilai")
+        section("03", "Papan Peringkat", f"{len(df_hasil)} kos dinilai · ambang {angka(ambang, 2)}")
         ledger(df_hasil)
 
         with st.expander("Lihat sebagai tabel"):
@@ -603,11 +755,11 @@ def main():
             )
 
     # ------------------------------------------------------------------
-    # TAB 2: Detail Perhitungan Step-by-Step
+    # TAB 2: Detail Perhitungan Step-by-Step (format slide materi)
     # ------------------------------------------------------------------
     with tab_detail:
         pilihan_list = [f"{r['Kode']} — {r['Nama Kos']}" for _, r in valid_df.iterrows()]
-        cA, cB = st.columns([1, 1.4])
+        cA, _ = st.columns([1, 1.4])
         with cA:
             idx_pilih = st.selectbox(
                 "Pilih kos yang mau dibedah",
@@ -617,43 +769,56 @@ def main():
         row_pilih = valid_df.iloc[idx_pilih]
         pilihan = pilihan_list[idx_pilih]
 
-        h_val = float(row_pilih["Harga (Rp)"])
-        j_val = float(row_pilih["Jarak (km)"])
-        f_val = float(row_pilih["Fasilitas (1-5)"])
-        k_val = float(row_pilih["Keamanan (1-5)"])
+        nilai = {
+            "harga": float(row_pilih["Harga (Rp)"]),
+            "jarak": float(row_pilih["Jarak (km)"]),
+            "fasilitas": float(row_pilih["Fasilitas (1-5)"]),
+            "keamanan": float(row_pilih["Keamanan (1-5)"]),
+        }
+        h_val, j_val, f_val, k_val = nilai["harga"], nilai["jarak"], nilai["fasilitas"], nilai["keamanan"]
 
-        mu, detail_aturan, skor_akhir, kategori = inferensi_dan_defuzzifikasi(h_val, j_val, f_val, k_val, domains=domains)
+        mu, detail_aturan, skor_akhir, kategori = inferensi_dan_defuzzifikasi(
+            h_val, j_val, f_val, k_val, domains=domains, rules=rules
+        )
 
         # Langkah 1
         section("Langkah 1", "Fuzzifikasi", "derajat keanggotaan")
         fuzz_cards(mu, h_val, j_val, f_val, k_val)
+        html_block('<div class="note">Rumus derajat keanggotaan tiap himpunan:</div>')
+        slide_fuzzifikasi(mu, nilai, domains)
 
-        g1, g2 = st.columns(2)
-        with g1:
-            show_fig(plot_membership_input("Harga Sewa", "Rp/bulan", domains["harga"], "Murah", "Mahal", h_val, mu["harga"]["Murah"], mu["harga"]["Mahal"]))
-            show_fig(plot_membership_input("Fasilitas", "skala 1–5", domains["fasilitas"], "Kurang", "Lengkap", f_val, mu["fasilitas"]["Kurang"], mu["fasilitas"]["Lengkap"]))
-        with g2:
-            show_fig(plot_membership_input("Jarak ke Kampus", "km", domains["jarak"], "Dekat", "Jauh", j_val, mu["jarak"]["Dekat"], mu["jarak"]["Jauh"]))
-            show_fig(plot_membership_input("Keamanan", "skala 1–5", domains["keamanan"], "Kurang Aman", "Sangat Aman", k_val, mu["keamanan"]["Kurang Aman"], mu["keamanan"]["Sangat Aman"]))
+        with st.expander("Grafik fungsi keanggotaan input"):
+            g1, g2 = st.columns(2)
+            with g1:
+                show_fig(plot_membership_input("Harga Sewa", "Rp/bulan", domains["harga"], "Murah", "Mahal", h_val, mu["harga"]["Murah"], mu["harga"]["Mahal"]))
+                show_fig(plot_membership_input("Fasilitas", "skala 1–5", domains["fasilitas"], "Kurang", "Lengkap", f_val, mu["fasilitas"]["Kurang"], mu["fasilitas"]["Lengkap"]))
+            with g2:
+                show_fig(plot_membership_input("Jarak ke Kampus", "km", domains["jarak"], "Dekat", "Jauh", j_val, mu["jarak"]["Dekat"], mu["jarak"]["Jauh"]))
+                show_fig(plot_membership_input("Keamanan", "skala 1–5", domains["keamanan"], "Kurang Aman", "Sangat Aman", k_val, mu["keamanan"]["Kurang Aman"], mu["keamanan"]["Sangat Aman"]))
 
         # Langkah 2
         df_aturan = pd.DataFrame(detail_aturan)
         n_aktif = int((df_aturan["Alpha-Predikat"] > 0).sum())
         section("Langkah 2", "Inferensi", f"{n_aktif} dari {len(df_aturan)} aturan menyala")
+        html_block('<div class="note">Evaluasi aturan dengan operator Zadeh (min) untuk mendapat α-predikat, lalu tentukan z.</div>')
         hanya_aktif = st.checkbox("Tampilkan hanya aturan aktif (α > 0)", value=True)
-        df_tampil = df_aturan[df_aturan["Alpha-Predikat"] > 0].copy() if hanya_aktif else df_aturan.copy()
-        st.dataframe(df_tampil.style.format(RULE_FMT), use_container_width=True, hide_index=True)
+
+        kartu = []
+        for rule, d in zip(rules, detail_aturan):
+            if hanya_aktif and d["Alpha-Predikat"] <= 0:
+                continue
+            kartu.append(slide_aturan(rule, mu, nilai, domains["kelayakan"], d["Alpha-Predikat"], d["z_i"]))
+        html_block('<div class="slgrid">' + "".join(kartu) + "</div>")
+
+        with st.expander("Ringkasan dalam tabel"):
+            df_tampil = df_aturan[df_aturan["Alpha-Predikat"] > 0].copy() if hanya_aktif else df_aturan.copy()
+            st.dataframe(df_tampil.style.format(RULE_FMT), use_container_width=True, hide_index=True)
 
         # Langkah 3
         section("Langkah 3", "Defuzzifikasi", "rata-rata terbobot")
-        sum_az = df_aturan["Alpha * z_i"].sum()
-        sum_a = df_aturan["Alpha-Predikat"].sum()
-
-        col_def1, col_def2 = st.columns([1, 1.1], gap="large")
+        col_def1, col_def2 = st.columns([1.15, 1], gap="large")
         with col_def1:
-            st.latex(
-                rf"z^{{*}} = \frac{{\sum \alpha_i z_i}}{{\sum \alpha_i}} = \frac{{{sum_az:.4f}}}{{{sum_a:.4f}}} = {skor_akhir:.2f}"
-            )
+            slide_defuzz(detail_aturan, skor_akhir)
             html_block(f'<div class="note">Hasil akhir untuk {esc(pilihan)}:</div>')
             score_ruler(skor_akhir, kategori)
         with col_def2:
@@ -669,13 +834,13 @@ def main():
 
         left, right = st.columns([1, 1.15], gap="large")
         with left:
-            s_harga = st.slider("Harga sewa per bulan (Rp)", 500_000, 2_500_000, 1_000_000, step=50_000)
-            s_jarak = st.slider("Jarak ke kampus (km)", 0.5, 4.0, 1.5, step=0.1)
+            s_harga = st.slider("Harga sewa per bulan (Rp)", 300_000, 3_000_000, 1_000_000, step=50_000)
+            s_jarak = st.slider("Jarak ke kampus (km)", 0.1, 6.0, 1.5, step=0.1)
             s_fasilitas = st.slider("Fasilitas · 1 dasar · 3 +WiFi · 5 +AC", 1.0, 5.0, 4.0, step=0.5)
             s_keamanan = st.slider("Keamanan · 1 tanpa CCTV · 3 CCTV · 5 +penjaga", 1.0, 5.0, 4.0, step=0.5)
 
         mu_s, detail_s, skor_s, kat_s = inferensi_dan_defuzzifikasi(
-            float(s_harga), float(s_jarak), float(s_fasilitas), float(s_keamanan), domains=domains
+            float(s_harga), float(s_jarak), float(s_fasilitas), float(s_keamanan), domains=domains, rules=rules
         )
         aktif_count = sum(1 for r in detail_s if r["Alpha-Predikat"] > 0)
 
@@ -690,22 +855,28 @@ def main():
         with gc:
             show_fig(plot_membership_output(domains["kelayakan"], skor_s, detail_s))
 
-        with st.expander("Aturan yang aktif di simulasi ini"):
-            df_sim_rules = pd.DataFrame(detail_s)
-            df_sim_rules = df_sim_rules[df_sim_rules["Alpha-Predikat"] > 0]
-            st.dataframe(df_sim_rules.style.format(RULE_FMT), use_container_width=True, hide_index=True)
+        with st.expander("Rincian perhitungan simulasi ini"):
+            nilai_s = {"harga": float(s_harga), "jarak": float(s_jarak), "fasilitas": float(s_fasilitas), "keamanan": float(s_keamanan)}
+            kartu_s = [
+                slide_aturan(rule, mu_s, nilai_s, domains["kelayakan"], d["Alpha-Predikat"], d["z_i"])
+                for rule, d in zip(rules, detail_s)
+                if d["Alpha-Predikat"] > 0
+            ]
+            html_block('<div class="slgrid">' + "".join(kartu_s) + "</div>")
+            slide_defuzz(detail_s, skor_s)
 
     # ------------------------------------------------------------------
     # TAB 4: Basis Aturan
     # ------------------------------------------------------------------
     with tab_rules:
-        n_layak = sum(1 for r in FUZZY_RULES if r["Output"] == "Layak")
-        section("Arsip", "16 Aturan Fuzzy", f"{n_layak} layak · {len(FUZZY_RULES) - n_layak} kurang layak")
+        n_layak = sum(1 for r in rules if r["Output"] == "Layak")
+        section("Arsip", "16 Aturan Fuzzy", f"{n_layak} layak · {len(rules) - n_layak} kurang layak")
         html_block(
             '<div class="note">Konsekuen ditentukan dari bobot Project 1: Harga & Jarak 0,30, Fasilitas & Keamanan 0,20. '
-            'Bobot kondisi positif ≥ 0,50 → Layak. Teks merah = kondisi negatif.</div>'
+            f'Jika total bobot kondisi positif ≥ {angka(ambang, 2)} → Layak, selain itu Kurang Layak. '
+            'Teks merah = kondisi negatif. Ambang bisa diubah di sidebar.</div>'
         )
-        rule_cards(FUZZY_RULES)
+        rule_cards(rules)
 
     html_block(
         '<div class="colophon"><span>Warta Kos · Sistem Pendukung Keputusan</span>'

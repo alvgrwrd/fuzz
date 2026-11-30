@@ -112,8 +112,26 @@ def fuzzifikasi(
     }
 
 
-def generate_rules() -> List[Dict[str, str]]:
-    """Menghasilkan 16 aturan fuzzy (2^4 kombinasi) berbasis prioritas kriteria."""
+# Bobot kriteria dari Project 1 (SAW)
+BOBOT_KRITERIA = {"Harga": 0.30, "Jarak": 0.30, "Fasilitas": 0.20, "Keamanan": 0.20}
+HIMPUNAN_POSITIF = {"Harga": "Murah", "Jarak": "Dekat", "Fasilitas": "Lengkap", "Keamanan": "Sangat Aman"}
+
+# Ambang bobot agar konsekuen = Layak.
+# 0,70 dipilih supaya kos yang fasilitas DAN keamanannya kurang tidak otomatis Layak
+# hanya karena murah & dekat (bobot 0,60).
+AMBANG_DEFAULT = 0.70
+
+
+def bobot_aturan(h: str, j: str, f: str, k: str) -> float:
+    """Jumlah bobot SAW untuk kondisi yang bernilai positif pada sebuah aturan."""
+    nilai = {"Harga": h, "Jarak": j, "Fasilitas": f, "Keamanan": k}
+    return round(sum(BOBOT_KRITERIA[c] for c, v in nilai.items() if v == HIMPUNAN_POSITIF[c]), 2)
+
+
+def generate_rules(ambang: float = AMBANG_DEFAULT) -> List[Dict[str, str]]:
+    """Menghasilkan 16 aturan fuzzy (2^4 kombinasi).
+    Konsekuen = Layak jika total bobot kondisi positif >= ambang, selain itu Kurang Layak.
+    """
     rules: List[Dict[str, str]] = []
     kombinasi = product(
         ["Murah", "Mahal"],
@@ -121,17 +139,8 @@ def generate_rules() -> List[Dict[str, str]]:
         ["Lengkap", "Kurang"],
         ["Sangat Aman", "Kurang Aman"],
     )
-
     for idx, (h, j, f, k) in enumerate(kombinasi, start=1):
-        # Skor prioritas selaras dengan bobot Project 1:
-        # Harga (0.30), Jarak (0.30), Fasilitas (0.20), Keamanan (0.20)
-        skor_kualitas = (
-            (0.30 if h == "Murah" else 0.0)
-            + (0.30 if j == "Dekat" else 0.0)
-            + (0.20 if f == "Lengkap" else 0.0)
-            + (0.20 if k == "Sangat Aman" else 0.0)
-        )
-        konsekuen = "Layak" if skor_kualitas >= 0.50 else "Kurang Layak"
+        bobot = bobot_aturan(h, j, f, k)
         rules.append(
             {
                 "Rule": f"R{idx}",
@@ -139,13 +148,24 @@ def generate_rules() -> List[Dict[str, str]]:
                 "Jarak": j,
                 "Fasilitas": f,
                 "Keamanan": k,
-                "Output": konsekuen,
+                "Bobot": bobot,
+                "Output": "Layak" if bobot >= ambang - 1e-9 else "Kurang Layak",
             }
         )
     return rules
 
 
-FUZZY_RULES: List[Dict[str, str]] = generate_rules()
+def domain_dari_data(df, kolom: str, cadangan: FuzzyDomain) -> FuzzyDomain:
+    """Batas domain = nilai terkecil & terbesar pada data (seperti contoh kasus di materi).
+    Jika data kurang (min == max), pakai domain cadangan.
+    """
+    nilai = df[kolom].dropna().astype(float)
+    if len(nilai) < 2 or nilai.min() == nilai.max():
+        return cadangan
+    return FuzzyDomain(float(nilai.min()), float(nilai.max()))
+
+
+FUZZY_RULES: List[Dict] = generate_rules()
 
 
 def inferensi_dan_defuzzifikasi(
